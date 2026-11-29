@@ -26,7 +26,7 @@ CC       = gcc
 AR       = ar
 RANLIB   = ranlib
 CPPFLAGS =
-CFLAGS   = -g -Wall -O2
+CFLAGS   = -g -Wall -O3
 LDFLAGS  =
 LIBS     =
 
@@ -68,7 +68,10 @@ INSTALL_MAN     = $(INSTALL_DATA)
 INSTALL_PROGRAM = $(INSTALL)
 INSTALL_SCRIPT  = $(INSTALL_PROGRAM)
 
-PROGRAMS = bcftools
+PROGRAMS = akitavcf
+AKITAVCF_CORE_MANIFEST = crates/akitavcf-core/Cargo.toml
+AKITAVCF_CORE_LIB = crates/akitavcf-core/target/release/libakitavcf_core.a
+CARGO ?= cargo
 MISC_SCRIPTS = \
     misc/color-chrs.pl \
     misc/gff2gff \
@@ -111,24 +114,7 @@ include config.mk
 
 PACKAGE_VERSION = 1.25
 
-# If building from a Git repository, replace $(PACKAGE_VERSION) with the Git
-# description of the working tree: either a release tag with the same value
-# as $(PACKAGE_VERSION) above, or an exact description likely based on a tag.
-# $(shell), :=, etc are GNU Make-specific.  If you don't have GNU Make,
-# comment out this conditional.
-ifneq "$(wildcard .git)" ""
-PACKAGE_VERSION := $(shell git -c safe.directory=`pwd` describe --always --dirty)
-DOC_VERSION :=  $(shell git -c safe.directory=`pwd` describe --always)+
-DOC_DATE := $(shell date +'%Y-%m-%d %R %Z')
-
-# Force version.h to be remade if $(PACKAGE_VERSION) has changed.
-version.h: $(if $(wildcard version.h),$(if $(findstring "$(PACKAGE_VERSION)",$(shell cat version.h)),,force))
-endif
-
-# If you don't have GNU Make but are building from a Git repository, you may
-# wish to replace this with a rule that always rebuilds version.h:
-# version.h: force
-#	echo '#define BCFTOOLS_VERSION "`git describe --always --dirty`"' > $@
+# Force deterministic upstream version string in version.h regardless of git tags.
 version.h:
 	@if test 'x$(PACKAGE_VERSION)' != x ; then \
 		echo "echo '#define BCFTOOLS_VERSION "'"$(PACKAGE_VERSION)"'"' > $@" ; \
@@ -147,15 +133,12 @@ print-version:
 .c.o:
 	$(CC) $(CFLAGS) $(ALL_CPPFLAGS) $(EXTRA_CPPFLAGS) -c -o $@ $<
 
-# The polysomy command is not compiled by default because it brings dependency
-# on libgsl. The command can be compiled with `make USE_GPL=1`. See the INSTALL
-# and LICENSE documents to understand license implications.
-ifdef USE_GPL
-    main.o : EXTRA_CPPFLAGS += -DUSE_GPL
-    OBJS += polysomy.o peakfit.o
-    ifndef GSL_LIBS
-        GSL_LIBS += -lgsl -lcblas
-    endif
+# AkitaVCF strictly prohibits USE_GPL / libgsl linkage to guarantee MIT/Expat licensing.
+ifneq "$(strip $(USE_GPL))" ""
+    $(error AkitaVCF is strictly MIT/Expat non-GSL; USE_GPL is prohibited)
+endif
+ifneq "$(strip $(GSL_LIBS))" ""
+    $(error AkitaVCF is strictly MIT/Expat non-GSL; GSL_LIBS must be empty)
 endif
 
 print-%:
@@ -172,17 +155,17 @@ ifneq "$(origin PLATFORM)" "file"
 PLATFORM := $(shell uname -s)
 endif
 ifeq "$(PLATFORM)" "Darwin"
-$(PLUGINS): | bcftools
-PLUGIN_FLAGS = -bundle -bundle_loader bcftools -Wl,-undefined,dynamic_lookup
+$(PLUGINS): | akitavcf
+PLUGIN_FLAGS = -bundle -bundle_loader akitavcf -Wl,-undefined,dynamic_lookup
 DL_LIBS =
 else ifeq "$(PLATFORM)" "CYGWIN"
-$(PLUGINS): | bcftools
+$(PLUGINS): | akitavcf
 PLUGIN_FLAGS = -fPIC -shared
 PLUGIN_LIBS = $(W32_PLUGIN_LIBS)
 DL_LIBS = -ldl
 else ifneq "$(filter MINGW% MSYS%,$(PLATFORM))" ""
 DYNAMIC_FLAGS =
-$(PLUGINS): | bcftools
+$(PLUGINS): | akitavcf
 PLUGIN_FLAGS = -fPIC -shared -Wl,-export-all-symbols
 PLUGIN_LIBS = $(W32_PLUGIN_LIBS)
 # On windows, plugins need to be fully linked, including bcftools_version() symbol
@@ -228,8 +211,14 @@ test check: test-no-plugins
 
 endif  # PLUGINS_ENABLED
 
-bcftools: $(OBJS) $(HTSLIB)
-	$(CC) $(DYNAMIC_FLAGS) $(ALL_LDFLAGS) -o $@ $(OBJS) $(HTSLIB_LIB) -lm $(ALL_LIBS) $(GSL_LIBS) $(PERL_LIBS) -lpthread
+$(AKITAVCF_CORE_LIB): $(AKITAVCF_CORE_MANIFEST) $(wildcard crates/akitavcf-core/src/*.rs)
+	$(CARGO) build --release --manifest-path $(AKITAVCF_CORE_MANIFEST)
+
+akitavcf: $(OBJS) $(HTSLIB) $(AKITAVCF_CORE_LIB)
+	$(CC) $(DYNAMIC_FLAGS) $(ALL_LDFLAGS) -o $@ $(OBJS) $(HTSLIB_LIB) $(AKITAVCF_CORE_LIB) -lm $(ALL_LIBS) $(PERL_LIBS) -lpthread
+
+bcftools: akitavcf
+	ln -sf akitavcf bcftools
 
 plugins: $(PLUGINS)
 
@@ -255,7 +244,7 @@ str_finder_h = str_finder.h utlist.h
 mpileup2_mpileup_h = mpileup2/mpileup.h $(htslib_sam_h)
 
 str_finder.o: str_finder.c $(str_finder_h) utlist.h
-main.o: main.c $(htslib_hts_h) config.h version.h $(bcftools_h)
+main.o: main.c $(htslib_hts_h) config.h version.h $(bcftools_h) akitavcf_ffi.h
 vcfannotate.o: vcfannotate.c $(htslib_vcf_h) $(htslib_synced_bcf_reader_h) $(htslib_kseq_h) $(htslib_khash_str2int_h) $(bcftools_h) vcmp.h $(filter_h) $(convert_h) $(smpl_ilist_h) regidx.h $(htslib_khash_h) $(dbuf_h)
 vcfplugin.o: vcfplugin.c config.h $(htslib_vcf_h) $(htslib_synced_bcf_reader_h) $(htslib_kseq_h) $(htslib_khash_str2int_h) $(bcftools_h) vcmp.h $(filter_h)
 vcfcall.o: vcfcall.c $(htslib_vcf_h) $(htslib_kfunc_h) $(htslib_synced_bcf_reader_h) $(htslib_khash_str2int_h) $(bcftools_h) $(call_h) $(prob1_h) $(ploidy_h) $(gvcf_h) regidx.h $(vcfbuf_h)
@@ -267,14 +256,14 @@ vcfindex.o: vcfindex.c $(htslib_vcf_h) $(htslib_tbx_h) $(htslib_kstring_h) $(hts
 vcfisec.o: vcfisec.c $(htslib_vcf_h) $(htslib_synced_bcf_reader_h) $(htslib_vcfutils_h) $(htslib_hts_os_h) $(htslib_hts_defs_h) $(bcftools_h) $(filter_h)
 vcfmerge.o: vcfmerge.c $(htslib_vcf_h) $(htslib_synced_bcf_reader_h) $(htslib_vcfutils_h) $(htslib_faidx_h) $(htslib_kbitset_h) $(htslib_hts_endian_h) $(bcftools_h) regidx.h vcmp.h $(htslib_khash_h)
 vcfnorm.o: vcfnorm.c $(htslib_vcf_h) $(htslib_vcfutils_h) $(htslib_synced_bcf_reader_h) $(htslib_faidx_h) $(htslib_khash_str2int_h) $(bcftools_h) rbuf.h abuf.h gff.h regidx.h $(filter_h)
-vcfquery.o: vcfquery.c $(htslib_vcf_h) $(htslib_synced_bcf_reader_h) $(htslib_khash_str2int_h) $(htslib_vcfutils_h) $(bcftools_h) $(filter_h) $(convert_h) $(smpl_ilist_h)
+vcfquery.o: vcfquery.c $(htslib_vcf_h) $(htslib_synced_bcf_reader_h) $(htslib_khash_str2int_h) $(htslib_vcfutils_h) $(bcftools_h) $(filter_h) $(convert_h) $(smpl_ilist_h) akitavcf_ffi.h
 vcfroh.o: vcfroh.c $(htslib_vcf_h) $(htslib_synced_bcf_reader_h) $(htslib_kstring_h) $(htslib_kseq_h) $(htslib_bgzf_h) $(bcftools_h) HMM.h $(smpl_ilist_h) $(filter_h)
 vcfcnv.o: vcfcnv.c $(htslib_vcf_h) $(htslib_synced_bcf_reader_h) $(htslib_kstring_h) $(htslib_kfunc_h) $(htslib_khash_str2int_h) $(htslib_hts_defs_h) $(bcftools_h) HMM.h rbuf.h
 vcfhead.o: vcfhead.c $(htslib_kstring_h) $(htslib_vcf_h) $(bcftools_h)
 vcfsom.o: vcfsom.c $(htslib_vcf_h) $(htslib_synced_bcf_reader_h) $(htslib_vcfutils_h) $(htslib_hts_os_h) $(htslib_hts_defs_h) $(bcftools_h)
 vcfsort.o: vcfsort.c $(htslib_vcf_h) $(htslib_kstring_h) $(htslib_hts_os_h) $(htslib_hts_defs_h) $(htslib_bgzf_h) $(htslib_thread_pool_h) kheap.h $(bcftools_h)
 vcfstats.o: vcfstats.c $(htslib_vcf_h) $(htslib_synced_bcf_reader_h) $(htslib_vcfutils_h) $(htslib_faidx_h) $(htslib_hts_endian_h) $(bcftools_h) $(filter_h) bin.h dist.h
-vcfview.o: vcfview.c $(htslib_vcf_h) $(htslib_synced_bcf_reader_h) $(htslib_vcfutils_h) $(bcftools_h) $(filter_h) $(htslib_khash_str2int_h) $(htslib_kbitset_h)
+vcfview.o: vcfview.c $(htslib_vcf_h) $(htslib_synced_bcf_reader_h) $(htslib_vcfutils_h) $(bcftools_h) $(filter_h) $(htslib_khash_str2int_h) $(htslib_kbitset_h) akitavcf_ffi.h
 reheader.o: reheader.c $(htslib_vcf_h) $(htslib_bgzf_h) $(htslib_tbx_h) $(htslib_kseq_h) $(htslib_thread_pool_h) $(htslib_faidx_h) $(htslib_khash_str2int_h) $(bcftools_h) $(khash_str2str_h)
 tabix.o: tabix.c $(htslib_bgzf_h) $(htslib_tbx_h)
 ccall.o: ccall.c $(htslib_kfunc_h) $(call_h) kmin.h $(prob1_h)

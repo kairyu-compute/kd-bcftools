@@ -43,8 +43,9 @@ LIBS     = @LIBS@
 
 DYNAMIC_FLAGS = @CC_RDYNAMIC_OPT@
 
-USE_GPL = @USE_GPL@
-GSL_LIBS = @GSL_LIBS@
+# AkitaVCF enforces strict MIT/Expat non-GSL linkage.
+USE_GPL =
+GSL_LIBS =
 PERL_CFLAGS = @PERL_CCOPTS@
 PERL_LIBS = @PERL_LIBS@
 

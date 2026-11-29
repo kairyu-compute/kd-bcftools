@@ -1,0 +1,38 @@
+# Build outputs
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+*.dSYM/
+akitavcf
+bcftools
+version.h
+config.h
+config.mk
+config.log
+config.status
+config.cache
+autom4te.cache/
+hts-object-files
+htslib-1.25/config.h
+htslib-1.25/config.mk
+htslib-1.25/config.log
+htslib-1.25/config.status
+htslib-1.25/htslib_static.mk
+htslib-1.25/htslib.pc.tmp
+htslib-1.25/bgzip
+htslib-1.25/htsfile
+htslib-1.25/tabix
+htslib-1.25/annot-tsv
+htslib-1.25/version.h
+test/test-rbuf
+test/test-regidx
+
+# Rust build directory
+crates/akitavcf-core/target/
+
+# Python / OS noise
+__pycache__/
+*.pyc
+.DS_Store

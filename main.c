@@ -31,6 +31,11 @@ THE SOFTWARE.  */
 #include <htslib/hts.h>
 #include "version.h"
 #include "bcftools.h"
+#include "akitavcf_ffi.h"
+
+#ifdef USE_GPL
+#error "AkitaVCF prohibits USE_GPL / libgsl linkage; MIT/Expat non-GSL builds only."
+#endif
 
 int main_tabix(int argc, char *argv[]);
 int main_vcfindex(int argc, char *argv[]);
@@ -208,13 +213,11 @@ char *bcftools_version(void)
 static void usage(FILE *fp)
 {
     fprintf(fp, "\n");
-    fprintf(fp, "Program: bcftools (Tools for variant calling and manipulating VCFs and BCFs)\n");
-#if USE_GPL
-    fprintf(fp, "License: GNU GPLv3+, due to use of the GNU Scientific Library\n");
-#endif
-    fprintf(fp, "Version: %s (using htslib %s)\n", bcftools_version(), hts_version());
+    fprintf(fp, "Program: akitavcf (AkitaVCF %s; MIT/Expat optimized flavor of bcftools %s)\n", AKITAVCF_VERSION, bcftools_version());
+    fprintf(fp, "License: MIT/Expat (strict non-GSL build)\n");
+    fprintf(fp, "Version: %s (bcftools %s, using htslib %s)\n", AKITAVCF_VERSION, bcftools_version(), hts_version());
     fprintf(fp, "\n");
-    fprintf(fp, "Usage:   bcftools [--version|--version-only] [--help] <command> <argument>\n");
+    fprintf(fp, "Usage:   akitavcf [--version|--version-only] [--help] <command> <argument>\n");
     fprintf(fp, "\n");
     fprintf(fp, "Commands:\n");
 
@@ -265,17 +268,13 @@ int main(int argc, char *argv[])
     if (argc < 2) { usage(stderr); return 1; }
 
     if (strcmp(argv[1], "version") == 0 || strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0) {
-        printf("bcftools %s\nUsing htslib %s\nCopyright (C) 2026 Genome Research Ltd.\n", bcftools_version(), hts_version());
-#if USE_GPL
-        printf("License GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>\n");
-#else
-        printf("License Expat: The MIT/Expat license\n");
-#endif
+        printf("akitavcf %s (bcftools %s)\nUsing htslib %s\nCopyright (C) 2026 Genome Research Ltd. (upstream bcftools/htslib)\n", AKITAVCF_VERSION, bcftools_version(), hts_version());
+        printf("License Expat: The MIT/Expat license (strict non-GSL build)\n");
         printf("This is free software: you are free to change and redistribute it.\nThere is NO WARRANTY, to the extent permitted by law.\n");
         return 0;
     }
     else if (strcmp(argv[1], "--version-only") == 0) {
-        printf("%s+htslib-%s\n", bcftools_version(), hts_version());
+        printf("%s+bcftools-%s+htslib-%s\n", AKITAVCF_VERSION, bcftools_version(), hts_version());
         return 0;
     }
     else if (strcmp(argv[1], "help") == 0 || strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {

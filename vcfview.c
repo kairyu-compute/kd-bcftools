@@ -40,6 +40,7 @@ THE SOFTWARE.  */
 #include "bcftools.h"
 #include "filter.h"
 #include "htslib/khash_str2int.h"
+#include "akitavcf_ffi.h"
 
 #define FLT_INCLUDE 1
 #define FLT_EXCLUDE 2
@@ -131,7 +132,7 @@ static void init_data(args_t *args)
         if (bcf_hdr_append(args->hdr,"##INFO=<ID=AN,Number=1,Type=Integer,Description=\"Total number of alleles in called genotypes\">") < 0)
             error_errno("[%s] Failed to add \"AN\" INFO header", __func__);
     }
-    if (args->record_cmd_line) bcf_hdr_append_version(args->hdr, args->argc, args->argv, "bcftools_view");
+    if (args->record_cmd_line) bcf_hdr_append_version(args->hdr, args->argc, args->argv, "akitavcf_view");
     else if (bcf_hdr_sync(args->hdr) < 0)
         error_errno("[%s] Failed to update header", __func__);
 
@@ -547,6 +548,9 @@ static void usage(args_t *args)
 
 int main_vcfview(int argc, char *argv[])
 {
+    int akitavcf_rc = akitavcf_rust_view_fast(argc, argv);
+    if ( akitavcf_rc != AKITAVCF_FALLBACK_UPSTREAM ) return akitavcf_rc;
+
     int c;
     args_t *args  = (args_t*) calloc(1,sizeof(args_t));
     args->argc    = argc; args->argv = argv;

@@ -40,6 +40,7 @@ THE SOFTWARE.  */
 #include <ctype.h>
 #include <time.h>
 #include "bcftools.h"
+#include "akitavcf_ffi.h"
 #include "regidx.h"
 #include "vcmp.h"
 
@@ -3376,7 +3377,8 @@ void bcf_hdr_append_version(bcf_hdr_t *hdr, int argc, char **argv, const char *c
 {
     kstring_t str = {0,0,0};
     int e = 0;
-    if (ksprintf(&str,"##%sVersion=%s+htslib-%s\n", cmd, bcftools_version(), hts_version()) < 0)
+    const char *ver = (strncmp(cmd, "akitavcf_", 9) == 0) ? AKITAVCF_VERSION : bcftools_version();
+    if (ksprintf(&str,"##%sVersion=%s+htslib-%s\n", cmd, ver, hts_version()) < 0)
         goto fail;
     if (bcf_hdr_append(hdr,str.s) < 0)
         goto fail;

@@ -708,10 +708,11 @@ static void usage(args_t *args)
 {
     fprintf(stderr, "\n");
     fprintf(stderr, "About:   Sort VCF/BCF file.\n");
-    fprintf(stderr, "Usage:   bcftools sort [OPTIONS] <FILE.vcf>\n");
+    fprintf(stderr, "Usage:   akitavcf sort [OPTIONS] <FILE.vcf>\n");
     fprintf(stderr, "\n");
     fprintf(stderr, "Options:\n");
     fprintf(stderr, "    -m, --max-mem FLOAT[kMG]       Maximum memory to use [768M]\n");    // using metric units, 1M=1e6
+    fprintf(stderr, "        --memory-budget SIZE       Advisory memory budget (e.g. 256M, 1G, 512MiB); translates to safe --max-mem cap\n");
     fprintf(stderr, "    -o, --output FILE              Output file name [stdout]\n");
     fprintf(stderr, "    -O, --output-type u|b|v|z[0-9] u/b: un/compressed BCF, v/z: un/compressed VCF, 0-9: compression level [v]\n");
 
@@ -736,6 +737,42 @@ size_t parse_mem_string(const char *str)
     else if ( !strcasecmp("m",tmp) ) mem *= 1000*1000;
     else if ( !strcasecmp("g",tmp) ) mem *= 1000*1000*1000;
     return mem;
+}
+
+static size_t parse_memory_budget_string(const char *str)
+{
+    char *tmp = NULL;
+    double val = strtod(str, &tmp);
+    if ( tmp == str || !(val > 0.0) )
+        error("Could not parse --memory-budget value: \"%s\"\n", str);
+    double mult = 1.0;
+    if ( !*tmp || !strcasecmp("b", tmp) ) mult = 1.0;
+    else if ( !strcasecmp("k", tmp) || !strcasecmp("kb", tmp) ) mult = 1e3;
+    else if ( !strcasecmp("ki", tmp) || !strcasecmp("kib", tmp) ) mult = 1024.0;
+    else if ( !strcasecmp("m", tmp) || !strcasecmp("mb", tmp) ) mult = 1e6;
+    else if ( !strcasecmp("mi", tmp) || !strcasecmp("mib", tmp) ) mult = 1024.0 * 1024.0;
+    else if ( !strcasecmp("g", tmp) || !strcasecmp("gb", tmp) ) mult = 1e9;
+    else if ( !strcasecmp("gi", tmp) || !strcasecmp("gib", tmp) ) mult = 1024.0 * 1024.0 * 1024.0;
+    else if ( !strcasecmp("t", tmp) || !strcasecmp("tb", tmp) ) mult = 1e12;
+    else if ( !strcasecmp("ti", tmp) || !strcasecmp("tib", tmp) ) mult = 1024.0 * 1024.0 * 1024.0 * 1024.0;
+    else error("Unknown unit in --memory-budget value: \"%s\"\n", str);
+
+    double bytes = val * mult;
+    if ( bytes < 1.0 ) error("Invalid --memory-budget value: \"%s\"\n", str);
+    return (size_t)bytes;
+}
+
+static size_t advisory_budget_to_max_mem(size_t budget_bytes, int n_threads)
+{
+    size_t thread_overhead = (n_threads > 0 ? (size_t)n_threads : 0) * (4ULL * 1000ULL * 1000ULL);
+    size_t base_overhead = (32ULL * 1000ULL * 1000ULL) + thread_overhead;
+    size_t usable = (budget_bytes > base_overhead)
+        ? (budget_bytes - base_overhead)
+        : (budget_bytes * 3ULL / 4ULL);
+    size_t cap = (size_t)((double)usable * 0.80);
+    const size_t min_cap = 4ULL * 1000ULL * 1000ULL;
+    if ( cap < min_cap ) cap = min_cap;
+    return cap;
 }
 
 static void init(args_t *args)
@@ -785,6 +822,8 @@ static void destroy(args_t *args)
 int main_sort(int argc, char *argv[])
 {
     int c;
+    int max_mem_explicit = 0;
+    size_t memory_budget = 0;
     args_t *args  = (args_t*) calloc(1,sizeof(args_t));
     args->argc    = argc; args->argv = argv;
     args->max_mem = 768*1000*1000;
@@ -794,6 +833,7 @@ int main_sort(int argc, char *argv[])
     static struct option loptions[] =
     {
         {"max-mem",required_argument,NULL,'m'},
+        {"memory-budget",required_argument,NULL,10},
         {"temp-dir",required_argument,NULL,'T'},
         {"output-type",required_argument,NULL,'O'},
         {"output-file",required_argument,NULL,'o'},
@@ -810,10 +850,11 @@ int main_sort(int argc, char *argv[])
         switch (c)
         {
             case  9 : args->n_threads = strtol(optarg, 0, 0); break;
+            case 10 : memory_budget = parse_memory_budget_string(optarg); break;
             case 'v':
                 if ( apply_verbosity(optarg) < 0 ) error("Could not parse argument: --verbosity %s\n", optarg);
                 break;
-            case 'm': args->max_mem = parse_mem_string(optarg); break;
+            case 'm': args->max_mem = parse_mem_string(optarg); max_mem_explicit = 1; break;
             case 'T': args->tmp_dir = optarg; break;
             case 'o': args->output_fname = optarg; break;
             case 'O':
@@ -850,6 +891,16 @@ int main_sort(int argc, char *argv[])
         else usage(args);
     }
     else args->fname = argv[optind];
+
+    if ( memory_budget > 0 )
+    {
+        size_t cap = advisory_budget_to_max_mem(memory_budget, args->n_threads);
+        if ( !max_mem_explicit || cap < args->max_mem )
+            args->max_mem = cap;
+        if ( hts_verbose > HTS_LOG_WARNING )
+            fprintf(stderr, "[akitavcf sort] advisory --memory-budget=%zu bytes -> --max-mem=%zu bytes\n",
+                    memory_budget, args->max_mem);
+    }
 
     init(args);
 

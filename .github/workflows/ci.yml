@@ -1,0 +1,118 @@
+name: AkitaVCF CI
+
+on:
+  push:
+    branches: ["main", "release/*"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04-arm, ubuntu-24.04]
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout AkitaVCF
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install system dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            autoconf \
+            zlib1g-dev \
+            libbz2-dev \
+            liblzma-dev \
+            libcurl4-openssl-dev \
+            libdeflate-dev \
+            python3 \
+            curl \
+            bzip2
+
+      - name: Install system dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install libdeflate xz
+
+      - name: Run Rust unit tests (crates/akitavcf-core)
+        run: cargo test --release --manifest-path crates/akitavcf-core/Cargo.toml
+
+      - name: Audit Cargo crate licenses (0 GPL/AGPL/LGPL/MPL)
+        run: |
+          python3 - <<'PY'
+          import json, subprocess, sys
+          raw = subprocess.check_output(
+              ["cargo", "metadata", "--format-version", "1"],
+              cwd="crates/akitavcf-core",
+              text=True,
+          )
+          meta = json.loads(raw)
+          forbidden = ("GPL", "AGPL", "LGPL", "MPL")
+          bad = []
+          pkgs = [p for p in meta["packages"] if p["name"] != "akitavcf-core"]
+          for p in sorted(pkgs, key=lambda x: x["name"]):
+              lic = p.get("license") or ""
+              print(f"  {p['name']} {p['version']} | {lic}")
+              if not lic or any(tok in lic.upper() for tok in forbidden):
+                  bad.append((p["name"], p["version"], lic))
+          print(f"Audited {len(pkgs)} external Cargo crates.")
+          if bad:
+              print(f"ERROR: Non-permissive crates found: {bad}", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      - name: Build AkitaVCF and verify 0 libgsl + mandatory libdeflate linkage
+        run: ./scripts/build_akitavcf.sh
+
+      - name: Verify USE_GPL=1 is rejected at build time
+        run: |
+          if make USE_GPL=1 akitavcf; then
+            echo "ERROR: USE_GPL=1 unexpectedly succeeded!" >&2
+            exit 1
+          fi
+          echo "Verified USE_GPL=1 build rejection."
+
+      - name: Build stock bcftools 1.25 baseline (non-GSL)
+        run: |
+          mkdir -p /tmp/stock-bcftools-build
+          curl -fSL -o /tmp/stock-bcftools-build/bcftools-1.25.tar.bz2 \
+            "https://github.com/samtools/bcftools/releases/download/1.25/bcftools-1.25.tar.bz2"
+          if command -v sha256sum >/dev/null 2>&1; then
+            echo "f96e583d2315998645bb56756f1c8f230c489512db2655b0f623198ebc8a2d99  /tmp/stock-bcftools-build/bcftools-1.25.tar.bz2" | sha256sum -c -
+          else
+            echo "f96e583d2315998645bb56756f1c8f230c489512db2655b0f623198ebc8a2d99  /tmp/stock-bcftools-build/bcftools-1.25.tar.bz2" | shasum -a 256 -c -
+          fi
+          tar -xjf /tmp/stock-bcftools-build/bcftools-1.25.tar.bz2 -C /tmp/stock-bcftools-build
+          cd /tmp/stock-bcftools-build/bcftools-1.25
+          ./configure --disable-libgsl
+          if [[ "${{ runner.os }}" == "macOS" ]]; then
+            NCPU="$(sysctl -n hw.ncpu)"
+          else
+            NCPU="$(nproc)"
+          fi
+          make -j"${NCPU}" bcftools
+          cp bcftools /tmp/stock-bcftools
+
+      - name: Run differential parity suite (0 diffs vs stock bcftools 1.25)
+        run: |
+          if [[ "${{ runner.os }}" == "macOS" ]]; then
+            NCPU="$(sysctl -n hw.ncpu)"
+          else
+            NCPU="$(nproc)"
+          fi
+          make -C htslib-1.25 -j"${NCPU}" bgzip tabix
+          python3 tests/ci_akitavcf_parity.py \
+            --stock-bcftools /tmp/stock-bcftools \
+            --akitavcf ./akitavcf \
+            --bgzip htslib-1.25/bgzip \
+            --tabix htslib-1.25/tabix

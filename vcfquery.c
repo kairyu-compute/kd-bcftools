@@ -38,6 +38,7 @@ THE SOFTWARE.  */
 #include "filter.h"
 #include "convert.h"
 #include "smpl_ilist.h"
+#include "akitavcf_ffi.h"
 
 
 // Logic of the filters: include or exclude sites which match the filters?
@@ -266,6 +267,9 @@ static void usage(void)
 
 int main_vcfquery(int argc, char *argv[])
 {
+    int akitavcf_rc = akitavcf_rust_query_fast(argc, argv);
+    if ( akitavcf_rc != AKITAVCF_FALLBACK_UPSTREAM ) return akitavcf_rc;
+
     int c, collapse = 0;
     args_t *args = (args_t*) calloc(1,sizeof(args_t));
     args->argc   = argc; args->argv = argv;
