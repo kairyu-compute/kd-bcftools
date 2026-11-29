@@ -302,17 +302,20 @@ def main() -> int:
     parser.add_argument("--tabix", default="htslib-1.25/tabix", help="tabix binary for synthetic fixture generation")
     args = parser.parse_args()
 
+    stock_bin = args.stock_bcftools.resolve()
+    akita_bin = args.akitavcf.resolve()
+
     if args.fixtures_dir is not None:
         cohort_a = args.fixtures_dir / "cohort_50k.vcf.gz"
         cohort_b = args.fixtures_dir / "cohort_b_10k.vcf.gz"
         fasta = args.fixtures_dir / "genome_4c.fa"
-        run_parity_suite(args.stock_bcftools, args.akitavcf, cohort_a, cohort_b, fasta)
+        run_parity_suite(stock_bin, akita_bin, cohort_a, cohort_b, fasta)
     else:
         with tempfile.TemporaryDirectory(prefix="akitavcf_synth_") as td:
-            bgzip_bin = args.bgzip if Path(args.bgzip).exists() else (shutil.which("bgzip") or args.bgzip)
-            tabix_bin = args.tabix if Path(args.tabix).exists() else (shutil.which("tabix") or args.tabix)
+            bgzip_bin = str(Path(args.bgzip).resolve()) if Path(args.bgzip).exists() else (shutil.which("bgzip") or args.bgzip)
+            tabix_bin = str(Path(args.tabix).resolve()) if Path(args.tabix).exists() else (shutil.which("tabix") or args.tabix)
             fx = generate_synthetic_fixtures(Path(td), bgzip_bin, tabix_bin)
-            run_parity_suite(args.stock_bcftools, args.akitavcf, fx["cohort_a"], fx["cohort_b"], fx["fasta"])
+            run_parity_suite(stock_bin, akita_bin, fx["cohort_a"], fx["cohort_b"], fx["fasta"])
     return 0
 
 
